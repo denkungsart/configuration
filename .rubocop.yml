@@ -89,10 +89,11 @@ Style/IfUnlessModifier:
   Enabled: false
 Style/ItBlockParameter:
   EnforcedStyle: disallow
-
 Style/LambdaCall:
   Exclude:
     - '**/*.jbuilder'
+Style/MultilineMethodSignature:
+  Enabled: true
 Style/Next:
   MinBodyLength: 20
 Style/NumericPredicate:
