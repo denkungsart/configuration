@@ -1,0 +1,72 @@
+---
+# Called by the "Publish pre-release" workflow of our gem repositories. Builds
+# the gem from the branch the workflow runs on, with a pre-release version
+# naming the branch and commit, and pushes it to GitHub Packages. Apps pin that
+# version and install it like a release, so CI, previews and Heroku builds
+# need no access to the gem's repository.
+name: Publish gem pre-release
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ruby
+
+      - name: Build the pre-release
+        id: build
+        run: |
+          ruby <<'RUBY'
+          require "rubygems/package"
+
+          gemspecs = Dir["*.gemspec"]
+          abort "Expected one gemspec in the repository root, found #{gemspecs.size}" unless gemspecs.size == 1
+
+          spec = Gem::Specification.load(gemspecs.first)
+          # A pre-release of the next patch version: it sorts above the
+          # current release, so requirements like "~> 1.2.0" accept it.
+          segments = spec.version.release.segments
+          segments[-1] += 1
+          branch = ENV.fetch("GITHUB_REF_NAME").downcase.gsub(/[^a-z0-9]/, "")[0, 30]
+          suffix = ["pre", branch, ENV.fetch("GITHUB_SHA")[0, 7]].reject(&:empty?).join(".")
+          spec.version = "#{segments.join(".")}.#{suffix}"
+
+          File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |output|
+            output.puts "name=#{spec.name}"
+            output.puts "version=#{spec.version}"
+            output.puts "file=#{Gem::Package.build(spec)}"
+          end
+          RUBY
+
+      - name: Push it to GitHub Packages
+        env:
+          GEM_HOST_API_KEY: Bearer ${{ secrets.GITHUB_TOKEN }}
+          GEM_HOST: https://rubygems.pkg.github.com/${{ github.repository_owner }}
+          GEM_FILE: ${{ steps.build.outputs.file }}
+        run: gem push --host "$GEM_HOST" "$GEM_FILE"
+
+      - name: Show the Gemfile line
+        env:
+          GEM_NAME: ${{ steps.build.outputs.name }}
+          GEM_VERSION: ${{ steps.build.outputs.version }}
+          GEM_HOST: https://rubygems.pkg.github.com/${{ github.repository_owner }}
+        run: |
+          line="gem \"$GEM_NAME\", \"$GEM_VERSION\""
+          echo "::notice title=Published $GEM_NAME $GEM_VERSION::Pin it in the app's Gemfile, inside the source \"$GEM_HOST\" block: $line"
+          {
+            echo "Published **$GEM_NAME $GEM_VERSION**. Pin it in the app's Gemfile, inside the \`source \"$GEM_HOST\"\` block, then run \`bundle update $GEM_NAME --conservative\`:"
+            echo
+            echo '```ruby'
+            echo "$line"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
